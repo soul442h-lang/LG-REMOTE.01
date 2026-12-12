@@ -15,6 +15,18 @@ import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
 import org.json.JSONArray
 import org.json.JSONObject
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -22,6 +34,23 @@ import kotlin.concurrent.thread
 
 class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
+    private val sockets = ConcurrentHashMap<Int, WebSocket>()
+
+    // LAN-only client that accepts the TV's self-signed certificate (what LG's own app does)
+    private val http: OkHttpClient by lazy {
+        val tm = object : X509TrustManager {
+            override fun checkClientTrusted(c: Array<X509Certificate>, a: String) {}
+            override fun checkServerTrusted(c: Array<X509Certificate>, a: String) {}
+            override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
+        }
+        val ctx = SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(tm), SecureRandom()) }
+        OkHttpClient.Builder().sslSocketFactory(ctx.socketFactory, tm).hostnameVerifier { _, _ -> true }
+            .connectTimeout(4, TimeUnit.SECONDS).build()
+    }
+
+    private fun jsWs(id: Int, type: String, data: String = "") = runOnUiThread {
+        web.evaluateJavascript("window.__ws($id,'$type',${JSONObject.quote(data)})", null)
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,6 +81,22 @@ class MainActivity : AppCompatActivity() {
         else super.onKeyUp(keyCode, event)
 
     inner class Bridge {
+        @JavascriptInterface
+        fun wsOpen(id: Int, url: String) {
+            try {
+                val ws = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+                    override fun onOpen(w: WebSocket, r: Response) = jsWs(id, "open")
+                    override fun onMessage(w: WebSocket, text: String) = jsWs(id, "msg", text)
+                    override fun onClosing(w: WebSocket, code: Int, reason: String) { w.close(1000, null) }
+                    override fun onClosed(w: WebSocket, code: Int, reason: String) { sockets.remove(id); jsWs(id, "close") }
+                    override fun onFailure(w: WebSocket, t: Throwable, r: Response?) { sockets.remove(id); jsWs(id, "error"); jsWs(id, "close") }
+                })
+                sockets[id] = ws
+            } catch (e: Exception) { jsWs(id, "error"); jsWs(id, "close") }
+        }
+        @JavascriptInterface fun wsSend(id: Int, msg: String) { sockets[id]?.send(msg) }
+        @JavascriptInterface fun wsClose(id: Int) { sockets[id]?.close(1000, null) }
+
         // Wake-on-LAN magic packet (UDP broadcast, port 9) for the TV's MAC address
         @JavascriptInterface
         fun wakeOnLan(mac: String) = thread {
