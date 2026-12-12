@@ -7,6 +7,7 @@
 package com.example.lgremote
 
 import android.annotation.SuppressLint
+import android.graphics.Color
 import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.view.KeyEvent
@@ -56,6 +57,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         web = WebView(this)
+        web.setBackgroundColor(Color.BLACK)   // no white flash while the page loads
         setContentView(web)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true            // localStorage for saved IP / pairing key
