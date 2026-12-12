@@ -207,7 +207,15 @@ function setStatus(t,c){$('#tvt').textContent=t;$('#tvs').className='tvs '+(c||'
 function setName(){$('#tvn').textContent=ip?`LG TV (${ip})`:'LG TV'}
 function renderAudio(){$('#muteB').classList.toggle('on',mute);$('#vl').textContent=vol==null?'Vol':(mute?'Mute':vol)}
 
-const openWs=(url,ms=4000)=>new Promise((res,rej)=>{let w;try{w=new WebSocket(url)}catch(e){return rej(e)}
+// Native WebSocket (Android app): trusts the TV's self-signed certificate, which a WebView WebSocket cannot
+const NWS=(()=>{let n=1;const m={};window.__ws=(id,t,d)=>{const w=m[id];if(!w)return;
+ if(t==='open'){w.readyState=1;w.onopen&&w.onopen()}else if(t==='msg'){w.onmessage&&w.onmessage({data:d})}
+ else if(t==='error'){w.onerror&&w.onerror()}else if(t==='close'){w.readyState=3;delete m[id];w.onclose&&w.onclose()}};
+ return class{constructor(u){this.url=u;this.readyState=0;this.id=n++;m[this.id]=this;AndroidBridge.wsOpen(this.id,u)}
+ send(x){AndroidBridge.wsSend(this.id,x)}close(){this.readyState=2;AndroidBridge.wsClose(this.id)}}})();
+const WS=(window.AndroidBridge&&window.AndroidBridge.wsOpen)?NWS:WebSocket;
+
+const openWs=(url,ms=4000)=>new Promise((res,rej)=>{let w;try{w=new WS(url)}catch(e){return rej(e)}
  const t=setTimeout(()=>{w.onopen=w.onerror=null;try{w.close()}catch{}rej(new Error('timeout'))},ms);
  w.onopen=()=>{clearTimeout(t);w.onopen=w.onerror=null;res(w)};
  w.onerror=()=>{clearTimeout(t);w.onopen=w.onerror=null;rej(new Error('error'))}});
@@ -263,7 +271,7 @@ addEventListener('online',()=>{if(want&&conn===0&&ip)connect(ip)});
 
 // ---------- pointer socket + button queue ----------
 function ptrOpen(path){if(ptr){ptr.onclose=ptr.onerror=null;try{ptr.close()}catch{}}
- const s=new WebSocket(path);ptr=s;s.onopen=()=>{pq.splice(0).forEach(psend)};s.onclose=s.onerror=()=>{if(ptr===s)ptr=null}}
+ const s=new WS(path);ptr=s;s.onopen=()=>{pq.splice(0).forEach(psend)};s.onclose=s.onerror=()=>{if(ptr===s)ptr=null}}
 const psend=n=>{try{ptr.send(`type:button\nname:${n}\n\n`)}catch{}};
 function key(n){if(!ready())return gate();
  if(ptr&&ptr.readyState===1)return psend(n);
