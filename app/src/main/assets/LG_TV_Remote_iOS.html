@@ -559,6 +559,11 @@ input:focus{border-color:var(--ac2);background:rgba(59,130,246,.1)}
   background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);
 }
 
+/* ---- performance: cheaper shadows, no per-button compositing layers, quick press feedback ---- */
+.gl{box-shadow:inset 0 1px 0 rgba(255,255,255,.22),inset 0 0 0 1px rgba(255,255,255,.09),0 2px 5px rgba(0,0,0,.4)!important;will-change:auto!important}
+.b,.rb,.tv,.a,.okb,.tab,.at,.chips button,.bt,.pw{transition:transform .08s ease-out,background .1s linear!important}
+.b:active,.rb:active,.a:active,.okb:active,.tv:active,.pw:active{transform:scale(.96)}
+.b::after,.tv::after,.rb::after{display:none!important}
 </style>
 </head>
 <body>
@@ -673,7 +678,6 @@ input:focus{border-color:var(--ac2);background:rgba(59,130,246,.1)}
   <div class="dev-ft">
     <div id="pairMsg" class="nt" style="text-align:center;margin:0 0 8px"></div>
     <div class="chips" id="ptype" style="justify-content:center;margin:0 0 6px"><button type="button" data-pt="AUTO">Auto</button><button type="button" data-pt="PIN">Code</button><button type="button" data-pt="PROMPT">TV prompt</button></div>
-    <div class="chips" id="pperm" style="justify-content:center;margin:0 0 10px"><button type="button" data-pm="full">Full access</button><button type="button" data-pm="basic">Basic access</button></div>
     <div id="manualBox" class="dev-manual" style="display:none">
       <div class="nt" style="margin:0 0 8px">Enter TV IP manually (TV Settings &gt; Network):</div>
       <div class="row" style="margin-bottom:0"><input id="ip" inputmode="decimal" placeholder="e.g. 192.168.1.45"><button type="button" class="bt" data-tap="pair">Pair</button></div>
@@ -773,14 +777,10 @@ const WS=(window.AndroidBridge&&window.AndroidBridge.wsOpen)?NWS:WebSocket;
 
 // Registration manifest in the form used by the open-source PyWebOSTV library (signed section + LG's published test signature).
 // Without it the TV answers "401 insufficient permissions" to the button channel (arrows, OK, air mouse).
-const REG_BASIC={manifestVersion:1,appVersion:'1.0',permissions:['CONTROL_AUDIO','CONTROL_DISPLAY','CONTROL_INPUT_JOYSTICK','CONTROL_INPUT_MEDIA_PLAYBACK','CONTROL_INPUT_TEXT','CONTROL_INPUT_TV','CONTROL_MOUSE_INPUT','CONTROL_POWER','LAUNCH','LAUNCH_WEBAPP','READ_APP_STATUS','READ_CURRENT_CHANNEL','READ_INPUT_DEVICE_LIST','READ_INSTALLED_APPS','READ_NETWORK_STATE','READ_POWER_STATE','READ_RUNNING_APPS','READ_TV_CHANNEL_LIST','WRITE_NOTIFICATION_TOAST','TEST_OPEN','TEST_PROTECTED','TEST_SECURE']};
-const REG_MANIFEST={appVersion:'1.1',manifestVersion:1,
- permissions:['LAUNCH','LAUNCH_WEBAPP','APP_TO_APP','CLOSE','TEST_OPEN','TEST_PROTECTED','CONTROL_AUDIO','CONTROL_DISPLAY','CONTROL_INPUT_JOYSTICK','CONTROL_INPUT_MEDIA_RECORDING','CONTROL_INPUT_MEDIA_PLAYBACK','CONTROL_INPUT_TV','CONTROL_POWER','READ_APP_STATUS','READ_CURRENT_CHANNEL','READ_INPUT_DEVICE_LIST','READ_NETWORK_STATE','READ_RUNNING_APPS','READ_TV_CHANNEL_LIST','WRITE_NOTIFICATION_TOAST','READ_POWER_STATE','READ_COUNTRY_INFO','READ_SETTINGS','CONTROL_TV_SCREEN','CONTROL_TV_STANBY','CONTROL_FAVORITE_GROUP','CONTROL_USER_INFO','CHECK_BLUETOOTH_DEVICE','CONTROL_BLUETOOTH','CONTROL_TIMER_INFO','STB_INTERNAL_CONNECTION','CONTROL_RECORDING','READ_RECORDING_STATE','WRITE_RECORDING_LIST','READ_RECORDING_LIST','READ_RECORDING_SCHEDULE','WRITE_RECORDING_SCHEDULE','READ_STORAGE_DEVICE_LIST','READ_TV_PROGRAM_INFO','CONTROL_BOX_CHANNEL','READ_TV_ACR_AUTH_TOKEN','READ_TV_CONTENT_STATE','READ_TV_CURRENT_TIME','ADD_LAUNCHER_CHANNEL','SET_CHANNEL_SKIP','RELEASE_CHANNEL_SKIP','CONTROL_CHANNEL_BLOCK','DELETE_SELECT_CHANNEL','CONTROL_CHANNEL_GROUP','SCAN_TV_CHANNELS','CONTROL_TV_POWER','CONTROL_WOL'],
- signatures:[{signatureVersion:1,signature:['eyJhbGdvcml0aG0iOiJSU0EtU0hBMjU2Iiwia2V5SWQiOiJ0ZXN0LXNpZ25pbm','ctY2VydCIsInNpZ25hdHVyZVZlcnNpb24iOjF9.hrVRgjCwXVvE2OOSpDZ58hR','+59aFNwYDyjQgKk3auukd7pcegmE2CzPCa0bJ0ZsRAcKkCTJrWo5iDzNhMBWRy','aMOv5zWSrthlf7G128qvIlpMT0YNY+n/FaOHE73uLrS/g7swl3/qH/BGFG2Hu4','RlL48eb3lLKqTt2xKHdCs6Cd4RMfJPYnzgvI4BNrFUKsjkcu+WD4OO2A27Pq1n','50cMchmcaXadJhGrOqH5YmHdOCj5NSHzJYrsW0HPlpuAx/ECMeIZYDh6RMqaFM','2DXzdKX9NmmyqzJ3o/0lkk/N97gfVRLW5hA29yeAwaCViZNCP8iC9aO0q9fQoj','oa7NQnAtw=='].join('')}],
- signed:{appId:'com.lge.test',created:'20140509',vendorId:'com.lge',serial:'2f930e2d2cfe083771f68e4fe7bb07',
-  localizedAppNames:{'':'LG Remote App','ko-KR':'리모컨 앱','zxx-XX':'ЛГ Rэмotэ AПП'},
-  localizedVendorNames:{'':'LG Electronics'},
-  permissions:['TEST_SECURE','CONTROL_INPUT_TEXT','CONTROL_MOUSE_AND_KEYBOARD','READ_INSTALLED_APPS','READ_LGE_SDX','READ_NOTIFICATIONS','SEARCH','WRITE_SETTINGS','WRITE_NOTIFICATION_ALERT','CONTROL_POWER','READ_CURRENT_CHANNEL','READ_RUNNING_APPS','READ_UPDATE_INFO','UPDATE_FROM_REMOTE_APP','READ_LGE_TV_INPUT_EVENTS','READ_TV_CURRENT_TIME']}};
+// Generic registration (no LG test identity, no signature). LG blacklisted the old "com.lge.test" signature
+// on newer firmware (TV answers "403 blacklisted certificate"). The elevated rights, including the button
+// channel (CONTROL_MOUSE_AND_KEYBOARD), are now requested in the plain permission list the user approves.
+const REG_MANIFEST={manifestVersion:1,permissions:['LAUNCH','LAUNCH_WEBAPP','APP_TO_APP','CLOSE','TEST_OPEN','TEST_PROTECTED','CONTROL_AUDIO','CONTROL_DISPLAY','CONTROL_INPUT_JOYSTICK','CONTROL_INPUT_MEDIA_RECORDING','CONTROL_INPUT_MEDIA_PLAYBACK','CONTROL_INPUT_TV','CONTROL_POWER','CONTROL_TV_SCREEN','READ_APP_STATUS','READ_CURRENT_CHANNEL','READ_INPUT_DEVICE_LIST','READ_NETWORK_STATE','READ_RUNNING_APPS','READ_TV_CHANNEL_LIST','WRITE_NOTIFICATION_TOAST','READ_POWER_STATE','READ_COUNTRY_INFO','READ_SETTINGS','CONTROL_INPUT_TEXT','CONTROL_MOUSE_AND_KEYBOARD','WRITE_SETTINGS','WRITE_NOTIFICATION_ALERT','READ_INSTALLED_APPS','READ_UPDATE_INFO']};
 
 const openWs=(url,ms=4000)=>new Promise((res,rej)=>{let w;try{w=new WS(url)}catch(e){return rej(e)}
  const t=setTimeout(()=>{w.onopen=w.onerror=null;try{w.close()}catch{}rej(new Error('timeout'))},ms);
@@ -808,7 +808,7 @@ async function connect(addr,secure,auto){
  w.onclose=()=>{if(w!==ssap)return;ssap=null;down()};
  conn=2;
  w.send(JSON.stringify({id:'reg',type:'register',payload:{forcePairing:false,pairingType:pairType(),...(key?{'client-key':key}:{}),
-  manifest:(st.get('perm')==='basic'?REG_BASIC:REG_MANIFEST)}}));
+  manifest:REG_MANIFEST}}));
  if(!key){setStatus('Waiting for TV…','wn');pairNote('Pairing request sent. Waiting for the TV…');clearTimeout(pairT);pairT=setTimeout(()=>{if(conn===2)pairEscalate('No reply from the TV.')},7000)}
 }
 
@@ -922,35 +922,29 @@ function sendKey(n){
  // BACK is queued in pq and sent over the pointer button channel as soon as it connects
 }
 
-function bindTap(el,fn){
- let lock=0;
- const run=e=>{
-  if(e)e.preventDefault();
-  if(Date.now()-lock<160)return;
-  lock=Date.now();
-  buzz();
-  fn();
- };
- el.addEventListener('click',run);
+// Presses fire the instant the finger touches (remote area, Back/Home, tabs, top bar).
+// Buttons inside the swipeable pages fire on lift, so swiping between pages never presses anything.
+function bindTap(el,fn,rep){
+ const fast=!!el.closest('.dp,.nv,.tabs,.top');
+ let t=0,iv=0,dn=0,sx=0,sy=0;
+ const stop=()=>{clearTimeout(t);clearInterval(iv);dn=0};
+ el.addEventListener('pointerdown',e=>{dn=1;sx=e.clientX;sy=e.clientY;
+  if(fast){buzz();fn();if(rep)t=setTimeout(()=>{iv=setInterval(()=>{buzz();fn()},100)},380)}});
+ el.addEventListener('pointermove',e=>{if(dn&&!fast&&Math.hypot(e.clientX-sx,e.clientY-sy)>10)stop()});
+ el.addEventListener('pointerup',()=>{const go=dn&&!fast;stop();if(go){buzz();fn()}});
+ el.addEventListener('pointercancel',stop);el.addEventListener('pointerleave',stop);
+ el.addEventListener('click',e=>e.preventDefault());
 }
 
 function press(el,fn,rep){
- if(!rep){bindTap(el,fn);return;}
- let t=null,iv=null,held=0,dn=0,lock=0;
- const stop=()=>{clearTimeout(t);clearInterval(iv);t=null;iv=null;dn=0;};
- el.addEventListener('pointerdown',e=>{
-  dn=1;held=0;
-  t=setTimeout(()=>{held=1;lock=Date.now();fn();iv=setInterval(fn,115);},360);
- });
- el.addEventListener('pointerup',()=>{
-  if(dn&&!held&&Date.now()-lock>150){lock=Date.now();fn();}
-  stop();
- });
- el.addEventListener('pointercancel',stop);
- el.addEventListener('click',e=>{
-  e.preventDefault();
-  if(!held&&Date.now()-lock>160){lock=Date.now();fn();}
- });
+ if(!rep){bindTap(el,fn);return}
+ let t=0,iv=0,held=0,dn=0,sx=0,sy=0;
+ const stop=()=>{clearTimeout(t);clearInterval(iv);dn=0};
+ el.addEventListener('pointerdown',e=>{dn=1;held=0;sx=e.clientX;sy=e.clientY;t=setTimeout(()=>{held=1;buzz();fn();iv=setInterval(fn,90)},340)});
+ el.addEventListener('pointermove',e=>{if(dn&&Math.hypot(e.clientX-sx,e.clientY-sy)>10)stop()});
+ el.addEventListener('pointerup',()=>{const go=dn&&!held;stop();if(go){buzz();fn()}});
+ el.addEventListener('pointercancel',stop);el.addEventListener('pointerleave',stop);
+ el.addEventListener('click',e=>e.preventDefault());
 }
 
 function volStep(s){const b=$(s>0?'#vUp':'#vDn');b.classList.add('on');setTimeout(()=>b.classList.remove('on'),140);buzz();
@@ -1009,7 +1003,7 @@ $('#kbi').addEventListener('input',e=>{const v=e.target.value;if(!ready()){toast
  else{ssapReq('com.webos.service.ime/deleteCharacters',{count:kbPrev.length});ssapReq('com.webos.service.ime/insertText',{text:v,replace:0})}kbPrev=v});
 $('#pin').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();verify()}});
 
-$$('[data-tap]').forEach(b=>bindTap(b,()=>F[b.dataset.tap]()));
+$$('[data-tap]').forEach(b=>bindTap(b,()=>F[b.dataset.tap](),/^(up|down|left|right)$/.test(b.dataset.tap)));
 $$('[data-k]').forEach(b=>bindTap(b,()=>sendKey(b.dataset.k)));
 $$('[data-s]').forEach(b=>press(b,()=>{buzz();cmd(b.dataset.s)},b.dataset.r));
 $$('[data-app]').forEach(b=>bindTap(b,()=>ready()?launch(b.dataset.app):gate()));
@@ -1199,12 +1193,11 @@ let pairT,pairStage=0;
 const pairType=()=>{const t=st.get('ptype')||'AUTO';return t==='AUTO'?(pairStage===0?'PIN':'PROMPT'):t};
 function pairEscalate(why){clearTimeout(pairT);
  if((st.get('ptype')||'AUTO')==='AUTO'&&pairStage===0){pairStage=1;pairNote(why+' Trying the TV prompt instead…');connect(ip,false,true);return true}
- pairNote(why+' No TV remote? Switch to Basic access to get a code (the arrows will not work in that mode).');return false}
+ pairNote(why+' Try the other pairing style (Code or TV prompt), or switch the TV off and on and pair again.');return false}
 function pairNote(t){const e=$('#pairMsg');if(e)e.textContent=t}
-function pairUI(){const t=st.get('ptype')||'AUTO',m=st.get('perm')||'full';
- $$('#ptype button').forEach(b=>b.classList.toggle('on',b.dataset.pt===t));$$('#pperm button').forEach(b=>b.classList.toggle('on',b.dataset.pm===m))}
+function pairUI(){const t=st.get('ptype')||'AUTO';
+ $$('#ptype button').forEach(b=>b.classList.toggle('on',b.dataset.pt===t))}
 $$('#ptype button').forEach(b=>b.addEventListener('click',()=>{st.set('ptype',b.dataset.pt);pairUI();if(ip&&conn!==3){pairNote('Starting again…');connect(ip)}}));
-$$('#pperm button').forEach(b=>b.addEventListener('click',()=>{st.set('perm',b.dataset.pm);pairUI();if(ip&&conn!==3){pairNote('Starting again…');connect(ip)}}));
 pairUI();
 setName();refresh();renderAudio();if(ip){$('#ip').value=ip;connect(ip)}
 </script>
