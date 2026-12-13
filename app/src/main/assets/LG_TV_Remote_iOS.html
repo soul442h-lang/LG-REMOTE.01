@@ -706,13 +706,15 @@ input:focus{border-color:var(--ac2);background:rgba(59,130,246,.1)}
 <div class="sh" id="sh-kb"><div class="bk" data-x="kb"></div><div class="pn"><div class="gr"></div>
   <h2>Keyboard</h2>
   <div class="row"><input id="kbi" autocomplete="off" autocapitalize="off" placeholder="Type here, it appears on the TV"><button type="button" class="bt" data-tap="enter">Enter</button></div>
-  <div class="nt">Characters are sent as you type. Open a search box on the TV first.</div>
+  <div class="nt" id="kbHint">Characters are sent as you type. Open a search box on the TV first.</div>
 </div></div>
 
 <div class="sh" id="sh-more"><div class="bk" data-x="more"></div><div class="pn"><div class="gr"></div>
   <h2>More</h2>
   <div class="li">Vibration<button type="button" class="sw" id="hap" data-tap="haptic"></button></div>
   <div class="li">Button sound<button type="button" class="sw" id="snd" data-tap="sound"></button></div>
+  <div class="li">Reverse scroll<button type="button" class="sw" id="rvs" data-tap="revscroll"></button></div>
+  <div class="li">Scroll speed<span class="chips" id="sspd" style="margin:0"><button type="button" data-ss="slow">Slow</button><button type="button" data-ss="normal">Normal</button><button type="button" data-ss="fast">Fast</button></span></div>
   <div class="li">Saved TV<b id="sIp">None</b></div>
   <div class="li">Button channel<b id="sPtr" style="max-width:60%;text-align:right;font-size:13px">-</b></div>
   <div class="li">Pairing<b id="sKey">Not paired</b></div>
@@ -757,7 +759,7 @@ document.addEventListener('pointerdown',e=>{
 
 let tt;function toast(m,k){const t=$('#toast');t.textContent=m;t.className='show '+(k||'');clearTimeout(tt);tt=setTimeout(()=>t.className='',2800)}
 let ac;function tick(){if(st.get('snd')!=='1')return;try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=1200;g.gain.value=.04;o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+.015)}catch{}}
-const buzz=()=>{if(st.get('haptic')!=='0')try{navigator.vibrate&&navigator.vibrate(10)}catch{}tick()};
+const buzz=()=>{if(st.get('haptic')!=='0'){try{if(window.AndroidBridge&&AndroidBridge.vibrate)AndroidBridge.vibrate(18);else navigator.vibrate&&navigator.vibrate(12)}catch{}}tick()};
 
 let ip=st.get('ip')||'',ssap=null,ptr=null,ptrConnecting=false,pq=[],ptrRawQ=[],conn=0,want=false,rid=1,retry=0,rt,hb,lastRx=0,mute=false,vol=null,gen=0,lastAsk=0,wasReady=false,armed=0,armT;
 const ready=()=>conn===3&&ssap&&ssap.readyState===1;
@@ -835,6 +837,8 @@ function onMsg(d){const p=d.payload||{};
   clearInterval(hb);hb=setInterval(heartbeat,12000);
  }else if(d.id==='ptr'&&(d.type==='error'||p.returnValue===false)){ptrState='Refused by TV: '+(d.error||p.errorText||'no permission');ptrConnecting=false;toast('TV refused the button channel. Open More, tap Reset pairing, then pair again.','er');refresh()}
  else if(p.socketPath){ptrTry=0;ptrOpen(fixPath(p.socketPath))}
+ else if(d.id==='kbsub'){if(d.type==='error')kbNote('TV said: '+(d.error||'keyboard unavailable'));else{const w=p.currentWidget;kbNote(w&&w.focus?'TV text box is ready. Type here.':'No text box is selected on the TV. Move to a search box on the TV and press OK, then type here.')}}
+ else if(d.id==='ime'){if(d.type==='error')kbNote('TV said: '+(d.error||'text not accepted'))}
  else if(d.id==='home'){if(d.type==='error')sendKey('HOME')}
  else if(d.id==='sys'&&d.type==='response'){if(p.modelName){info.model=p.modelName;setName()}}
  else if(d.id==='sw'&&d.type==='response'){info.sw=[p.product_name||'webOS',(p.major_ver!=null?p.major_ver+'.'+(p.minor_ver??''):'')].join(' ').trim();info.name=info.name||p.product_name;if(!info.model&&p.model_name){info.model=p.model_name;setName()}}
@@ -925,7 +929,7 @@ function sendKey(n){
 // Presses fire the instant the finger touches (remote area, Back/Home, tabs, top bar).
 // Buttons inside the swipeable pages fire on lift, so swiping between pages never presses anything.
 function bindTap(el,fn,rep){
- const fast=!!el.closest('.dp,.nv,.tabs,.top');
+ const fast=!!el.closest('.nv')||el.matches('.a,.okb,#okBtn');
  let t=0,iv=0,dn=0,sx=0,sy=0;
  const stop=()=>{clearTimeout(t);clearInterval(iv);dn=0};
  el.addEventListener('pointerdown',e=>{dn=1;sx=e.clientX;sy=e.clientY;
@@ -985,10 +989,11 @@ const F={
  switchtv(){closeSheet('tv');openSheet('dev');scan(true)},
  disc(){const b=$('#discB');if(!discArm){discArm=1;b.textContent='Tap again to confirm';discT=setTimeout(()=>{discArm=0;b.textContent='Disconnect'},3000);return}
   clearTimeout(discT);discArm=0;b.textContent='Disconnect';F.forget();closeSheet('tv')},
- kb(){if(!ready())return gate();$('#kbi').value='';kbPrev='';openSheet('kb');setTimeout(()=>$('#kbi').focus(),320)},
+ kb(){if(!ready())return gate();$('#kbi').value='';kbPrev='';kbNote('Looking for a text box on the TV…');openSheet('kb');ssap.send(JSON.stringify({id:'kbsub',type:'subscribe',uri:'ssap://com.webos.service.ime/registerRemoteKeyboard',payload:{}}));setTimeout(()=>$('#kbi').focus(),320)},
  tRemote(){closeAll()},power,pair(){connect()},scan,refreshScan(){scan(true)},toggleManual(){const m=$('#manualBox');const open=m.style.display==='none';m.style.display=open?'block':'none';if(open)setTimeout(()=>{m.scrollIntoView({block:'nearest',behavior:'smooth'});$('#ip').focus()},180)},verify,
  mute(){if(!ready())return gate();mute=!mute;renderAudio();ssapReq('audio/setMute',{mute})},
  vup(){volStep(1)},vdn(){volStep(-1)},enter(){cmd('com.webos.service.ime/sendEnterKey',{})},
+ revscroll(){st.set('revscroll',st.get('revscroll')==='1'?'0':'1');refresh()},
  haptic(){st.set('haptic',st.get('haptic')==='0'?'1':'0');refresh()},
  reset(){if(ip)st.del('key_'+ip);want=false;teardown();setStatus('Disconnected');$('#pinBox').style.display='none';refresh();toast('Pairing cleared. Tap the TV card to pair again','ok')},
  forget(){want=false;teardown();setStatus('Disconnected');refresh();toast('Disconnected')}
@@ -998,9 +1003,9 @@ function verify(){const pin=$('#pin').value.trim();if(!pin)return toast('Enter t
  if(!ssap||ssap.readyState!==1)return toast('Tap Pair first to request a code','er');setStatus('Verifying…','wn');ssapReq('pairing/setPin',{pin})}
 
 $('#kbi').addEventListener('input',e=>{const v=e.target.value;if(!ready()){toast('Not connected','er');return}
- if(v.startsWith(kbPrev)){const a=v.slice(kbPrev.length);if(a)ssapReq('com.webos.service.ime/insertText',{text:a,replace:0})}
- else if(kbPrev.startsWith(v))ssapReq('com.webos.service.ime/deleteCharacters',{count:kbPrev.length-v.length});
- else{ssapReq('com.webos.service.ime/deleteCharacters',{count:kbPrev.length});ssapReq('com.webos.service.ime/insertText',{text:v,replace:0})}kbPrev=v});
+ if(v.startsWith(kbPrev)){const a=v.slice(kbPrev.length);if(a)ssapReq('com.webos.service.ime/insertText',{text:a,replace:0},'ime')}
+ else if(kbPrev.startsWith(v))ssapReq('com.webos.service.ime/deleteCharacters',{count:kbPrev.length-v.length},'ime');
+ else{ssapReq('com.webos.service.ime/deleteCharacters',{count:kbPrev.length},'ime');ssapReq('com.webos.service.ime/insertText',{text:v,replace:0},'ime')}kbPrev=v});
 $('#pin').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();verify()}});
 
 $$('[data-tap]').forEach(b=>bindTap(b,()=>F[b.dataset.tap](),/^(up|down|left|right)$/.test(b.dataset.tap)));
@@ -1016,9 +1021,9 @@ $$('[data-fn]').forEach(b=>press(b,()=>F[b.dataset.fn](),b.dataset.r));
 const tabOf={apps:'t-apps',more:'t-more'};
 function setTab(id){$$('.tab').forEach(t=>t.classList.toggle('on',t.id===id))}
 function openSheet(id){if($('#sh-'+id).classList.contains('open'))return;closeAll(1);refresh();$('#sh-'+id).classList.add('open');setTab(tabOf[id]||'t-remote');
- if(id==='apps')loadApps();if(id==='tv')fillTv();
+ setTimeout(()=>{if(id==='apps')loadApps();if(id==='tv')fillTv()},120);
  if(id==='dev'){$('#ip').value=ip;if(conn===3||lastFound.length){render()}else if(!scanning){scan(true)}}}
-function closeSheet(id){$('#sh-'+id).classList.remove('open');if(id==='kb')$('#kbi').blur();if(id==='dev'&&scanning)stopScan();if(!$$('.sh.open').length)setTab('t-remote')}
+function closeSheet(id){$('#sh-'+id).classList.remove('open');if(id==='kb'){$('#kbi').blur();if(ssap&&ssap.readyState===1)ssap.send(JSON.stringify({id:'kbsub',type:'unsubscribe'}))}if(id==='dev'&&scanning)stopScan();if(!$$('.sh.open').length)setTab('t-remote')}
 function closeAll(keep){$$('.sh.open').forEach(s=>closeSheet(s.id.slice(3)));if(!keep)setTab('t-remote')}
 $$('[data-x]').forEach(b=>b.addEventListener('click',()=>closeSheet(b.dataset.x)));
 $$('.pn').forEach(p=>{const g=p.querySelector('.gr');if(!g)return;let y0=null,dy=0;
@@ -1026,7 +1031,7 @@ $$('.pn').forEach(p=>{const g=p.querySelector('.gr');if(!g)return;let y0=null,dy
  g.addEventListener('pointermove',e=>{if(y0==null)return;dy=Math.max(0,e.clientY-y0);p.style.transform=`translateY(${dy}px)`});
  const end=()=>{if(y0==null)return;y0=null;p.style.transition='';p.style.transform='';if(dy>90)closeSheet(p.parentNode.id.slice(3))};
  g.addEventListener('pointerup',end);g.addEventListener('pointercancel',end)});
-function refresh(){$('#sIp').textContent=ip||'None';$('#sKey').textContent=ip&&st.get('key_'+ip)?'Paired':'Not paired';$('#hap').classList.toggle('on',st.get('haptic')!=='0');$('#snd').classList.toggle('on',st.get('snd')==='1');$('#sPtr').textContent=ptrState}
+function refresh(){$('#sIp').textContent=ip||'None';$('#sKey').textContent=ip&&st.get('key_'+ip)?'Paired':'Not paired';$('#hap').classList.toggle('on',st.get('haptic')!=='0');$('#snd').classList.toggle('on',st.get('snd')==='1');$('#rvs').classList.toggle('on',st.get('revscroll')==='1');$$('#sspd button').forEach(b=>b.classList.toggle('on',b.dataset.ss===(st.get('sspeed')||'normal')));$('#sPtr').textContent=ptrState}
 
 let scanning=false,scanTok=0,lastFound=[];
 function setDevView(mode){
@@ -1135,6 +1140,17 @@ $('#appq').addEventListener('input',drawApps);
   }
  };
  const sched=()=>{if(!raf)raf=requestAnimationFrame(flush)};
+ let sAcc=0,sLast=0;
+ const SPEED={slow:2,normal:6,fast:15};
+ function scrollMove(dy){
+  sAcc+=dy;const TH=26,now=performance.now();
+  if(sAcc>TH*3)sAcc=TH*3;if(sAcc<-TH*3)sAcc=-TH*3;
+  if(Math.abs(sAcc)>=TH&&now-sLast>=45){
+   const dir=sAcc>0?1:-1,step=SPEED[st.get('sspeed')||'normal']||6,rev=st.get('revscroll')==='1'?-1:1;
+   sendPtrRaw(`type:scroll\ndx:0\ndy:${-dir*step*rev}\n\n`,false);
+   sAcc-=dir*TH;sLast=now;
+  }
+ }
 
  pad.addEventListener('pointerdown',e=>{
   e.preventDefault();
@@ -1161,8 +1177,7 @@ $('#appq').addEventListener('input',drawApps);
   moved+=Math.abs(dx)+Math.abs(dy);
   if(pts.size>=2){
    if(e.pointerId===pts.keys().next().value){
-    acc.s+=-dy*1.3;
-    sched();
+    scrollMove(dy);
    }
   }else{
    acc.x+=dx*2.1;
@@ -1188,7 +1203,9 @@ $('#appq').addEventListener('input',drawApps);
 })();
 
 setTimeout(()=>{const sp=$('#splash');sp.classList.add('out');setTimeout(()=>sp.remove(),450)},850);
+$$('#sspd button').forEach(b=>b.addEventListener('click',()=>{st.set('sspeed',b.dataset.ss);refresh()}));
 // ---------- pairing options ----------
+function kbNote(t){const e=$('#kbHint');if(e)e.textContent=t}
 let pairT,pairStage=0;
 const pairType=()=>{const t=st.get('ptype')||'AUTO';return t==='AUTO'?(pairStage===0?'PIN':'PROMPT'):t};
 function pairEscalate(why){clearTimeout(pairT);
