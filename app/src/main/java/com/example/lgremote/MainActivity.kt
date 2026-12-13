@@ -3,7 +3,11 @@ package com.example.lgremote
 import android.annotation.SuppressLint
 import android.graphics.Color
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.view.KeyEvent
 import android.view.View
 import android.webkit.JavascriptInterface
@@ -113,6 +117,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     inner class Bridge {
+        // Short tap vibration for button presses (needs the VIBRATE permission in the manifest).
+        @JavascriptInterface
+        fun vibrate(ms: Int) {
+            try {
+                val v: Vibrator = if (Build.VERSION.SDK_INT >= 31)
+                    (this@MainActivity.getSystemService(VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+                else
+                    @Suppress("DEPRECATION") (this@MainActivity.getSystemService(VIBRATOR_SERVICE) as Vibrator)
+                v.vibrate(VibrationEffect.createOneShot(ms.toLong(), VibrationEffect.DEFAULT_AMPLITUDE))
+            } catch (_: Exception) {}
+        }
+
         @JavascriptInterface
         fun wsOpen(id: Int, url: String) {
             try {
