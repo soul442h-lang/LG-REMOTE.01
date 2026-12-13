@@ -17,10 +17,12 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.net.Socket
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
@@ -28,6 +30,17 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import kotlin.concurrent.thread
+
+// Sends small button messages immediately instead of waiting to batch them (TCP_NODELAY).
+private class NoDelayFactory : SocketFactory() {
+    private val d: SocketFactory = SocketFactory.getDefault()
+    private fun t(s: Socket): Socket = s.apply { tcpNoDelay = true }
+    override fun createSocket(): Socket = t(d.createSocket())
+    override fun createSocket(h: String, p: Int): Socket = t(d.createSocket(h, p))
+    override fun createSocket(h: String, p: Int, a: InetAddress, lp: Int): Socket = t(d.createSocket(h, p, a, lp))
+    override fun createSocket(a: InetAddress, p: Int): Socket = t(d.createSocket(a, p))
+    override fun createSocket(a: InetAddress, p: Int, la: InetAddress, lp: Int): Socket = t(d.createSocket(a, p, la, lp))
+}
 
 class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
@@ -41,6 +54,7 @@ class MainActivity : AppCompatActivity() {
         }
         val ctx = SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(tm), SecureRandom()) }
         OkHttpClient.Builder()
+            .socketFactory(NoDelayFactory())
             .sslSocketFactory(ctx.socketFactory, tm)
             .hostnameVerifier { _, _ -> true }
             .connectTimeout(4, TimeUnit.SECONDS)
