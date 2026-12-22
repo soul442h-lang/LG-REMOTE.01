@@ -677,6 +677,7 @@ input:focus{border-color:var(--ac2);background:rgba(59,130,246,.1)}
   </div>
   <div class="dev-ft">
     <div id="pairMsg" class="nt" style="text-align:center;margin:0 0 8px"></div>
+    <div class="chips" id="pbrand" style="justify-content:center;margin:0 0 6px"><button type="button" data-br="auto">Auto brand</button><button type="button" data-br="lg">LG</button><button type="button" data-br="samsung">Samsung</button></div>
     <div class="chips" id="ptype" style="justify-content:center;margin:0 0 6px"><button type="button" data-pt="AUTO">Auto</button><button type="button" data-pt="PIN">Code</button><button type="button" data-pt="PROMPT">TV prompt</button></div>
     <div id="manualBox" class="dev-manual" style="display:none">
       <div class="nt" style="margin:0 0 8px">Enter TV IP manually (TV Settings &gt; Network):</div>
@@ -763,11 +764,13 @@ const buzz=()=>{if(st.get('haptic')!=='0'){try{if(window.AndroidBridge&&AndroidB
 
 let ip=st.get('ip')||'',ssap=null,ptr=null,ptrConnecting=false,pq=[],ptrRawQ=[],conn=0,want=false,rid=1,retry=0,rt,hb,lastRx=0,mute=false,vol=null,gen=0,lastAsk=0,wasReady=false,armed=0,armT;
 const ready=()=>conn===3&&ssap&&ssap.readyState===1;
+let brand=st.get('brand_'+(st.get('ip')||''))||'lg';
+const brandName=()=>brand==='samsung'?'Samsung':'LG';
 function setStatus(t,c){$('#tvt').textContent=t;$('#tvs').className='tvs '+(c||'');if($('#sh-dev').classList.contains('open')&&!scanning)render()}
 let info={},ptrState='Not started',ptrTry=0;
 const fixPath=u=>u.replace(/^(wss?:\/\/)[^\/:]+/,'$1'+ip);
 const altPath=u=>/^wss:/.test(u)?u.replace(/^wss:/,'ws:').replace(/:3001\b/,':3000'):u.replace(/^ws:/,'wss:').replace(/:3000\b/,':3001');
-function setName(){$('#tvn').textContent=info.model?`LG ${info.model}`:(ip?`LG TV (${ip})`:'LG TV')}
+function setName(){$('#tvn').textContent=info.model?`${brandName()} ${info.model}`:(ip?`${brandName()} TV (${ip})`:'LG TV')}
 function renderAudio(){$('#muteB').classList.toggle('on',mute);$('#vl').textContent=vol==null?'Vol':(mute?'Mute':vol)}
 
 const NWS=(()=>{let n=1;const m={};window.__ws=(id,t,d)=>{const w=m[id];if(!w)return;
@@ -789,7 +792,7 @@ const openWs=(url,ms=4000)=>new Promise((res,rej)=>{let w;try{w=new WS(url)}catc
  w.onopen=()=>{clearTimeout(t);w.onopen=w.onerror=null;res(w)};
  w.onerror=()=>{clearTimeout(t);w.onopen=w.onerror=null;rej(new Error('error'))}});
 
-function ssapReq(uri,payload={},id){if(!ssap||ssap.readyState!==1)return false;ssap.send(JSON.stringify({id:id||'r_'+rid++,type:'request',uri:'ssap://'+uri,payload}));return true}
+function ssapReq(uri,payload={},id){if(brand==='samsung')return samReq(uri,payload);if(!ssap||ssap.readyState!==1)return false;ssap.send(JSON.stringify({id:id||'r_'+rid++,type:'request',uri:'ssap://'+uri,payload}));return true}
 const cmd=(u,p)=>ready()?ssapReq(u,p):gate();
 function gate(){toast('Not connected to a TV','er');openSheet('dev');return false}
 
@@ -801,6 +804,12 @@ function teardown(){gen++;clearTimeout(rt);clearInterval(hb);
 async function connect(addr,secure,auto){
  addr=(addr||$('#ip').value).trim();if(!addr)return toast('Enter the TV IP address','er');
  if(!auto)pairStage=0;if(addr!==ip)info={};ip=addr;st.set('ip',ip);setName();want=true;teardown();const my=gen;conn=1;setStatus('Connecting…','wn');
+ if(addr!==lastBrandIp){appList=null;lastBrandIp=addr}
+ let b=st.get('brand_'+ip),pref=st.get('brandpref')||'auto';
+ if(pref!=='auto')b=pref;
+ else if(!b){setStatus('Looking for the TV…','wn');b=await detectBrand(ip);if(my!==gen)return}
+ brand=b||'lg';st.set('brand_'+ip,brand);setName();
+ if(brand==='samsung')return connectSamsung(my);
  const key=st.get('key_'+ip);
  const urls=(secure||location.protocol==='https:')?[`wss://${ip}:3001`]:[`ws://${ip}:3000`,`wss://${ip}:3001`];
  let w=null;for(const u of urls){try{w=await openWs(u)}catch{}if(my!==gen){if(w)w.close();return}if(w)break}
@@ -852,8 +861,8 @@ function onMsg(d){const p=d.payload||{};
  }else if(d.type==='error'&&conn===2){toast('Pairing failed. Check the code and try again','er');setStatus('Enter TV code','wn')}
 }
 
-function heartbeat(){if(!ready())return;if(Date.now()-lastRx>36000){try{ssap.close()}catch{}return}ssapReq('audio/getVolume',{},'hb')}
-function down(){const was=conn===3;clearInterval(hb);if(ptr){ptr.onclose=ptr.onerror=ptr.onopen=null;try{ptr.close()}catch{}ptr=null}ptrConnecting=false;pq=[];ptrRawQ=[];conn=0;setStatus('Disconnected');if(was&&want)schedule()}
+function heartbeat(){if(brand==='samsung'||!ready())return;if(Date.now()-lastRx>36000){try{ssap.close()}catch{}return}ssapReq('audio/getVolume',{},'hb')}
+function down(){const was=conn===3;clearInterval(hb);if(ptr){ptr.onclose=ptr.onerror=ptr.onopen=null;try{ptr.close()}catch{}ptr=null}ptrConnecting=false;pq=[];ptrRawQ=[];ptrState='Not started';conn=0;setStatus('Disconnected');if(was&&want)schedule()}
 function schedule(){clearTimeout(rt);const my=gen;rt=setTimeout(()=>{if(want&&my===gen&&conn===0){setStatus('Reconnecting…','wn');connect(ip)}},Math.min(1000*2**retry++,15000));}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&want&&conn===0&&ip)connect(ip)});
 addEventListener('online',()=>{if(want&&conn===0&&ip)connect(ip)});
@@ -896,6 +905,7 @@ const psend=n=>{
 
 function sendPtrRaw(msg,queueIfClosed=false){
  if(!ready())return gate();
+ if(brand==='samsung')return samPtr(msg);
  if(ptr&&ptr.readyState===1){
   try{ptr.send(msg);return true;}catch{}
  }
@@ -916,6 +926,7 @@ function wakeAirMouse(){
 // Sends key like Home button (direct SSAP request + pointer socket)
 function sendKey(n){
  if(!ready())return gate();
+ if(brand==='samsung'){const k=SAM_KEYS[n];return k?samKey(k):false}
  const sentViaPtr=psend(n);
  if(!sentViaPtr){
   pq.push(n);
@@ -989,13 +1000,13 @@ const F={
  switchtv(){closeSheet('tv');openSheet('dev');scan(true)},
  disc(){const b=$('#discB');if(!discArm){discArm=1;b.textContent='Tap again to confirm';discT=setTimeout(()=>{discArm=0;b.textContent='Disconnect'},3000);return}
   clearTimeout(discT);discArm=0;b.textContent='Disconnect';F.forget();closeSheet('tv')},
- kb(){if(!ready())return gate();$('#kbi').value='';kbPrev='';kbNote('Looking for a text box on the TV…');openSheet('kb');ssap.send(JSON.stringify({id:'kbsub',type:'subscribe',uri:'ssap://com.webos.service.ime/registerRemoteKeyboard',payload:{}}));setTimeout(()=>$('#kbi').focus(),320)},
+ kb(){if(!ready())return gate();$('#kbi').value='';kbPrev='';kbNote(brand==='samsung'?'Open a search box on the TV and press OK, then type here.':'Looking for a text box on the TV…');openSheet('kb');if(brand!=='samsung')ssap.send(JSON.stringify({id:'kbsub',type:'subscribe',uri:'ssap://com.webos.service.ime/registerRemoteKeyboard',payload:{}}));setTimeout(()=>$('#kbi').focus(),320)},
  tRemote(){closeAll()},power,pair(){connect()},scan,refreshScan(){scan(true)},toggleManual(){const m=$('#manualBox');const open=m.style.display==='none';m.style.display=open?'block':'none';if(open)setTimeout(()=>{m.scrollIntoView({block:'nearest',behavior:'smooth'});$('#ip').focus()},180)},verify,
  mute(){if(!ready())return gate();mute=!mute;renderAudio();ssapReq('audio/setMute',{mute})},
  vup(){volStep(1)},vdn(){volStep(-1)},enter(){cmd('com.webos.service.ime/sendEnterKey',{})},
  revscroll(){st.set('revscroll',st.get('revscroll')==='1'?'0':'1');refresh()},
  haptic(){st.set('haptic',st.get('haptic')==='0'?'1':'0');refresh()},
- reset(){if(ip)st.del('key_'+ip);want=false;teardown();setStatus('Disconnected');$('#pinBox').style.display='none';refresh();toast('Pairing cleared. Tap the TV card to pair again','ok')},
+ reset(){if(ip){st.del('key_'+ip);st.del('stoken_'+ip)}want=false;teardown();setStatus('Disconnected');$('#pinBox').style.display='none';refresh();toast('Pairing cleared. Tap the TV card to pair again','ok')},
  forget(){want=false;teardown();setStatus('Disconnected');refresh();toast('Disconnected')}
 };
 
@@ -1003,6 +1014,7 @@ function verify(){const pin=$('#pin').value.trim();if(!pin)return toast('Enter t
  if(!ssap||ssap.readyState!==1)return toast('Tap Pair first to request a code','er');setStatus('Verifying…','wn');ssapReq('pairing/setPin',{pin})}
 
 $('#kbi').addEventListener('input',e=>{const v=e.target.value;if(!ready()){toast('Not connected','er');return}
+ if(brand==='samsung'){samText(v);kbPrev=v;return}
  if(v.startsWith(kbPrev)){const a=v.slice(kbPrev.length);if(a)ssapReq('com.webos.service.ime/insertText',{text:a,replace:0},'ime')}
  else if(kbPrev.startsWith(v))ssapReq('com.webos.service.ime/deleteCharacters',{count:kbPrev.length-v.length},'ime');
  else{ssapReq('com.webos.service.ime/deleteCharacters',{count:kbPrev.length},'ime');ssapReq('com.webos.service.ime/insertText',{text:v,replace:0},'ime')}kbPrev=v});
@@ -1023,7 +1035,7 @@ function setTab(id){$$('.tab').forEach(t=>t.classList.toggle('on',t.id===id))}
 function openSheet(id){if($('#sh-'+id).classList.contains('open'))return;closeAll(1);refresh();$('#sh-'+id).classList.add('open');setTab(tabOf[id]||'t-remote');
  setTimeout(()=>{if(id==='apps')loadApps();if(id==='tv')fillTv()},120);
  if(id==='dev'){$('#ip').value=ip;if(conn===3||lastFound.length){render()}else if(!scanning){scan(true)}}}
-function closeSheet(id){$('#sh-'+id).classList.remove('open');if(id==='kb'){$('#kbi').blur();if(ssap&&ssap.readyState===1)ssap.send(JSON.stringify({id:'kbsub',type:'unsubscribe'}))}if(id==='dev'&&scanning)stopScan();if(!$$('.sh.open').length)setTab('t-remote')}
+function closeSheet(id){$('#sh-'+id).classList.remove('open');if(id==='kb'){$('#kbi').blur();if(brand!=='samsung'&&ssap&&ssap.readyState===1)ssap.send(JSON.stringify({id:'kbsub',type:'unsubscribe'}))}if(id==='dev'&&scanning)stopScan();if(!$$('.sh.open').length)setTab('t-remote')}
 function closeAll(keep){$$('.sh.open').forEach(s=>closeSheet(s.id.slice(3)));if(!keep)setTab('t-remote')}
 $$('[data-x]').forEach(b=>b.addEventListener('click',()=>closeSheet(b.dataset.x)));
 $$('.pn').forEach(p=>{const g=p.querySelector('.gr');if(!g)return;let y0=null,dy=0;
@@ -1031,7 +1043,7 @@ $$('.pn').forEach(p=>{const g=p.querySelector('.gr');if(!g)return;let y0=null,dy
  g.addEventListener('pointermove',e=>{if(y0==null)return;dy=Math.max(0,e.clientY-y0);p.style.transform=`translateY(${dy}px)`});
  const end=()=>{if(y0==null)return;y0=null;p.style.transition='';p.style.transform='';if(dy>90)closeSheet(p.parentNode.id.slice(3))};
  g.addEventListener('pointerup',end);g.addEventListener('pointercancel',end)});
-function refresh(){$('#sIp').textContent=ip||'None';$('#sKey').textContent=ip&&st.get('key_'+ip)?'Paired':'Not paired';$('#hap').classList.toggle('on',st.get('haptic')!=='0');$('#snd').classList.toggle('on',st.get('snd')==='1');$('#rvs').classList.toggle('on',st.get('revscroll')==='1');$$('#sspd button').forEach(b=>b.classList.toggle('on',b.dataset.ss===(st.get('sspeed')||'normal')));$('#sPtr').textContent=ptrState}
+function refresh(){$('#sIp').textContent=ip||'None';$('#sKey').textContent=ip&&(st.get('key_'+ip)||st.get('stoken_'+ip))?'Paired':'Not paired';$('#hap').classList.toggle('on',st.get('haptic')!=='0');$('#snd').classList.toggle('on',st.get('snd')==='1');$('#rvs').classList.toggle('on',st.get('revscroll')==='1');$$('#sspd button').forEach(b=>b.classList.toggle('on',b.dataset.ss===(st.get('sspeed')||'normal')));$('#sPtr').textContent=ptrState}
 
 let scanning=false,scanTok=0,lastFound=[];
 function setDevView(mode){
@@ -1046,7 +1058,7 @@ function render(list){
  if(list)lastFound=list;
  const items=[...(lastFound||[])];
  if(ip&&!items.some(x=>x.ip===ip)&&(conn===3||conn===2||st.get('key_'+ip))){
-  items.unshift({ip,name:info.model?`LG webOS TV ${info.model}`:'LG webOS TV',secure:false});
+  items.unshift({ip,name:info.model?`${brandName()} TV ${info.model}`:`${brandName()} TV`,secure:false,brand});
  }
  const f=$('#found');f.innerHTML='';
  if(!items.length){
@@ -1065,11 +1077,12 @@ function render(list){
   const isWait=isThis&&(conn===1||conn===2);
   const c=document.createElement('button');c.type='button';
   c.className='dev-card'+(isConn?' active':'');
-  const title=isThis&&info.model?`LG webOS TV ${info.model}`:(d.name||'LG webOS TV');
+  const sam=(d.brand||(isThis?brand:'lg'))==='samsung';
+  const title=isThis&&info.model?`${sam?'Samsung':'LG webOS'} TV ${info.model}`:(d.name||(sam?'Samsung Smart TV':'LG webOS TV'));
   const subCls=isConn?'ok':(isWait?'wn':'');
   const subTxt=isConn?'Connected':(isWait?'Connecting…':`${d.ip} · Tap to connect`);
-  c.innerHTML=`<div class="dev-lg"><b>LG</b>LG</div><div class="dev-info"><div class="dev-title">${title}</div><div class="dev-sub ${subCls}"><i></i><span>${subTxt}</span></div></div>${isConn?'<div class="dev-chk">&#10003;</div>':'<span style="color:var(--ac2);font-weight:700;font-size:18px">&#8250;</span>'}`;
-  c.onclick=()=>{$('#pinBox').style.display='none';$('#pin').value='';$('#ip').value=d.ip;connect(d.ip,d.secure)};
+  c.innerHTML=`<div class="dev-lg">${sam?'<b style="background:#1428A0">S</b>':'<b>LG</b>LG'}</div><div class="dev-info"><div class="dev-title">${title}</div><div class="dev-sub ${subCls}"><i></i><span>${subTxt}</span></div></div>${isConn?'<div class="dev-chk">&#10003;</div>':'<span style="color:var(--ac2);font-weight:700;font-size:18px">&#8250;</span>'}`;
+  c.onclick=()=>{$('#pinBox').style.display='none';$('#pin').value='';$('#ip').value=d.ip;if(d.brand)st.set('brand_'+d.ip,d.brand);connect(d.ip,d.secure)};
   f.appendChild(c);
  });
 }
@@ -1085,10 +1098,11 @@ async function probe(tok){$('#scanMsg').textContent='This may take a few seconds
  const ips=[];if(ip)ips.push(ip);subs.forEach(p=>{for(let i=1;i<255;i++)ips.push(p+i)});
  const found=new Map();let idx=0,done=0;
  const wk=async()=>{while(idx<ips.length&&tok===scanTok&&$('#sh-dev').classList.contains('open')){const a=ips[idx++];if(found.has(a)){done++;continue}
-  if(await hit(`ws://${a}:3000`))found.set(a,false);else if(await hit(`wss://${a}:3001`))found.set(a,true);
+  if(await hit(`ws://${a}:3000`))found.set(a,{secure:false,brand:'lg'});else if(await hit(`wss://${a}:3001`))found.set(a,{secure:true,brand:'lg'});
+  else if(HAS_NATIVE){const r=await httpGet(`http://${a}:8001/api/v2/`,700);if(r&&/samsung|tizen/i.test(r))found.set(a,{secure:true,brand:'samsung'})}
   if(tok===scanTok&&++done%24===0)$('#scanMsg').textContent=`Scanning Wi-Fi… ${Math.round(done/ips.length*100)}%`}};
  await Promise.all(Array.from({length:48},wk));if(tok!==scanTok)return;
- scanning=false;scanUI();if($('#sh-dev').classList.contains('open'))render([...found].map(([a,sec])=>({ip:a,name:'LG webOS TV',secure:sec})))}
+ scanning=false;scanUI();if($('#sh-dev').classList.contains('open'))render([...found].map(([a,v])=>({ip:a,name:v.brand==='samsung'?'Samsung Smart TV':'LG webOS TV',secure:v.secure,brand:v.brand})))}
 function scan(force){
  if(navigator.onLine===false){stopScan();setDevView('offline');return}
  if(scanning&&!force)return;
@@ -1099,12 +1113,12 @@ function scan(force){
 }
 
 let appList=null,favs=[];try{favs=JSON.parse(st.get('favs')||'[]')}catch{}
-function fillTv(){$('#tvName').textContent=info.name?`LG ${info.name}`:'LG TV';$('#tvModel').textContent=info.model||'Not reported';$('#tvSw').textContent=info.sw||'Not reported';$('#tvIp').textContent=ip||'-'}
-function loadApps(){$('#appq').value='';if(!appList)$('#appGrid').innerHTML='<div class="nt">Loading apps from your TV…</div>';ssapReq('com.webos.applicationManager/listLaunchPoints',{},'apps');ssapReq('tv/getExternalInputList',{},'inputs')}
+function fillTv(){$('#tvName').textContent=info.name?(new RegExp(brandName(),'i').test(info.name)?info.name:`${brandName()} ${info.name}`):`${brandName()} TV`;$('#tvModel').textContent=info.model||'Not reported';$('#tvSw').textContent=info.sw||'Not reported';$('#tvIp').textContent=ip||'-'}
+function loadApps(){$('#appq').value='';if(brand==='samsung')return samLoadApps();if(!appList)$('#appGrid').innerHTML='<div class="nt">Loading apps from your TV…</div>';ssapReq('com.webos.applicationManager/listLaunchPoints',{},'apps');ssapReq('tv/getExternalInputList',{},'inputs')}
 function setApps(l){appList=l.map(x=>({id:x.id,title:x.title||x.id,icon:x.icon||x.largeIcon||''})).filter(x=>x.id).sort((a,b)=>a.title.localeCompare(b.title));drawApps()}
 function appsFail(){if(appList)return;$('#appGrid').innerHTML='<div class="nt">Couldn’t read the app list from this TV. Use the shortcuts on the remote instead.</div>'}
 function setInputs(dv){const g=$('#inGrid');g.innerHTML='';$('#inH').style.display=dv.length?'block':'none';
- dv.forEach(x=>{const b=document.createElement('button');b.type='button';b.textContent=x.label||x.id;b.onclick=()=>{buzz();ssapReq('tv/switchInput',{inputId:x.id});closeSheet('apps')};g.appendChild(b)})}
+ dv.forEach(x=>{const b=document.createElement('button');b.type='button';b.textContent=x.label||x.id;b.onclick=()=>{buzz();if(brand==='samsung')samKey(x.id);else ssapReq('tv/switchInput',{inputId:x.id});closeSheet('apps')};g.appendChild(b)})}
 function drawApps(){if(!appList)return;const q=$('#appq').value.trim().toLowerCase(),g=$('#appGrid');g.innerHTML='';
  const L=appList.filter(a=>a.title.toLowerCase().includes(q)).sort((a,b)=>(favs.includes(b.id)-favs.includes(a.id)));
  if(!L.length){g.innerHTML='<div class="nt">No apps match.</div>';return}
@@ -1204,6 +1218,87 @@ $('#appq').addEventListener('input',drawApps);
 
 setTimeout(()=>{const sp=$('#splash');sp.classList.add('out');setTimeout(()=>sp.remove(),450)},850);
 $$('#sspd button').forEach(b=>b.addEventListener('click',()=>{st.set('sspeed',b.dataset.ss);refresh()}));
+// ---------- Samsung (Tizen) support ----------
+const HAS_NATIVE=!!(window.AndroidBridge&&window.AndroidBridge.httpGet);
+let lastBrandIp='';
+const httpCb={};let httpN=1;
+window.__http=(id,status,body)=>{const f=httpCb[id];if(f){delete httpCb[id];f(status,body)}};
+function httpGet(url,ms=3000){return new Promise(res=>{
+ if(!HAS_NATIVE)return res(null);
+ const id=httpN++,t=setTimeout(()=>{delete httpCb[id];res(null)},ms+500);
+ httpCb[id]=(s,b)=>{clearTimeout(t);res(s===200?b:null)};
+ try{AndroidBridge.httpGet(id,url)}catch{clearTimeout(t);delete httpCb[id];res(null)}})}
+async function detectBrand(addr){
+ const r=await httpGet(`http://${addr}:8001/api/v2/`,2500);
+ return r&&/samsung|tizen/i.test(r)?'samsung':'lg'}
+
+const SAM_KEYS={UP:'KEY_UP',DOWN:'KEY_DOWN',LEFT:'KEY_LEFT',RIGHT:'KEY_RIGHT',ENTER:'KEY_ENTER',BACK:'KEY_RETURN',HOME:'KEY_HOME',MENU:'KEY_TOOLS',INFO:'KEY_INFO',LIST:'KEY_CH_LIST',GUIDE:'KEY_GUIDE',EXIT:'KEY_EXIT',
+ '0':'KEY_0','1':'KEY_1','2':'KEY_2','3':'KEY_3','4':'KEY_4','5':'KEY_5','6':'KEY_6','7':'KEY_7','8':'KEY_8','9':'KEY_9'};
+const SAM_SSAP={'audio/volumeUp':'KEY_VOLUP','audio/volumeDown':'KEY_VOLDOWN','audio/setMute':'KEY_MUTE','tv/channelUp':'KEY_CHUP','tv/channelDown':'KEY_CHDOWN',
+ 'media.controls/rewind':'KEY_REWIND','media.controls/pause':'KEY_PAUSE','media.controls/play':'KEY_PLAY','media.controls/fastForward':'KEY_FF','system/turnOff':'KEY_POWER','com.webos.service.ime/sendEnterKey':'KEY_ENTER'};
+const SAM_APPS={'youtube.leanback.v4':['111299001912','YouTube'],'netflix':['3201907018807','Netflix'],'amazon':['3201910019365','Prime Video'],'com.disney.disneyplus-prod':['3201901017640','Disney'],'com.webos.app.browser':['3201907018784','Internet']};
+const SAM_FALLBACK=[{id:'111299001912',title:'YouTube'},{id:'3201907018807',title:'Netflix'},{id:'3201910019365',title:'Prime Video'},{id:'3201901017640',title:'Disney+'},{id:'3201907018784',title:'Internet'}];
+
+function samSend(o){if(!ssap||ssap.readyState!==1)return false;ssap.send(JSON.stringify(o));return true}
+function samKey(k){return samSend({method:'ms.remote.control',params:{Cmd:'Click',DataOfCmd:k,Option:'false',TypeOfRemote:'SendRemoteKey'}})}
+function samReq(uri,payload){
+ if(SAM_SSAP[uri])return samKey(SAM_SSAP[uri]);
+ if(uri==='system.launcher/launch')return samLaunch(payload&&payload.id);
+ return false}          // LG-only requests are ignored on Samsung
+function samLaunch(id){
+ if(id==='com.webos.app.livetv')return samKey('KEY_TV');
+ if(id==='com.palm.app.settings')return samKey('KEY_MENU');
+ if(id==='com.webos.app.home')return samKey('KEY_HOME');
+ let appId=id;const a=SAM_APPS[id];
+ if(a){const hit=(appList||[]).find(x=>x.title.toLowerCase().includes(a[1].toLowerCase()));appId=hit?hit.id:a[0]}
+ return samSend({method:'ms.channel.emit',params:{event:'ed.apps.launch',to:'host',data:{appId,action_type:/^\d+$/.test(String(appId))?'DEEP_LINK':'NATIVE_LAUNCH'}}})}
+function samLoadApps(){
+ setInputs([{id:'KEY_SOURCE',label:'Source menu'}]);
+ samSend({method:'ms.channel.emit',params:{event:'ed.installedApp.get',to:'host'}});
+ if(!appList)$('#appGrid').innerHTML='<div class="nt">Loading apps from your TV…</div>';
+ setTimeout(()=>{if(!appList&&brand==='samsung')setApps(SAM_FALLBACK)},3000)}
+let samCx=960,samCy=540;
+function samPtr(msg){
+ const num=k=>{const m=msg.match(new RegExp(k+':(-?\\d+)'));return m?+m[1]:0};
+ if(msg.startsWith('type:move')){
+  samCx=Math.max(0,Math.min(1920,samCx+num('dx')*3));samCy=Math.max(0,Math.min(1080,samCy+num('dy')*3));
+  return samSend({method:'ms.remote.control',params:{Cmd:'Move',Position:{x:Math.round(samCx),y:Math.round(samCy),Time:'0'},TypeOfRemote:'ProcessMouseDevice'}})}
+ if(msg.startsWith('type:click'))return samSend({method:'ms.remote.control',params:{Cmd:'LeftClick',TypeOfRemote:'ProcessMouseDevice'}});
+ if(msg.startsWith('type:scroll')){const dy=num('dy');if(dy)return samKey(dy>0?'KEY_DOWN':'KEY_UP')}
+ return false}
+function samText(v){samSend({method:'ms.remote.control',params:{Cmd:btoa(unescape(encodeURIComponent(v))),DataOfCmd:'base64',TypeOfRemote:'SendInputString'}})}
+async function samInfo(){
+ const r=await httpGet(`http://${ip}:8001/api/v2/`,3000);if(!r)return;
+ try{const j=JSON.parse(r),dv=j.device||{};
+  if(dv.modelName){info.model=dv.modelName}if(dv.name)info.name=dv.name;
+  info.sw=['Tizen',j.version||''].join(' ').trim();
+  if(dv.wifiMac)st.set('mac_'+ip,dv.wifiMac);
+  setName();fillTv()}catch{}}
+
+async function connectSamsung(my){
+ $('#pinBox').style.display='none';
+ const tok=st.get('stoken_'+ip)||'',q='name='+btoa('TV Remote')+(tok?'&token='+tok:'');
+ const urls=[`wss://${ip}:8002/api/v2/channels/samsung.remote.control?${q}`,`ws://${ip}:8001/api/v2/channels/samsung.remote.control?${q}`];
+ let w=null;for(const u of urls){try{w=await openWs(u,5000)}catch{}if(my!==gen){if(w)w.close();return}if(w)break}
+ if(!w){conn=0;setStatus('Disconnected');if(wasReady)schedule();else{toast('Can’t reach the TV. Check Wi-Fi and the IP address','er');pairNote('Could not reach a Samsung TV at this address.')}return}
+ ssap=w;conn=2;
+ if(!tok){setStatus('Accept on TV','wn');pairNote('Look at the TV and choose Allow using the TV remote.');toast('Accept the request on your TV','wn')}
+ w.onmessage=e=>{if(w!==ssap)return;let d;try{d=JSON.parse(e.data)}catch{return}
+  if(d.event==='ms.channel.connect'){
+   const t=d.data&&d.data.token;if(t)st.set('stoken_'+ip,t);
+   conn=3;wasReady=true;retry=0;pairNote('');setStatus('Connected','ok');toast('Connected to TV','ok');closeSheet('dev');refresh();
+   samInfo();samSend({method:'ms.channel.emit',params:{event:'ed.installedApp.get',to:'host'}});
+  }else if(d.event==='ms.channel.unauthorized'){
+   if(tok){st.del('stoken_'+ip);ssap=null;try{w.close()}catch{}connect(ip,false,true)}
+   else{toast('The TV did not allow the connection','er');pairNote('The TV denied the request. Check Settings > General > External Device Manager > Device Connection Manager > Access Notification, then try again.');setStatus('Disconnected')}
+  }else if(d.event==='ms.channel.timeout'){toast('No answer on the TV. Try again.','er');pairNote('The TV timed out waiting for you to allow the connection.');setStatus('Disconnected')}
+  else if(d.event==='ed.installedApp.get'){const l=d.data&&d.data.data;if(Array.isArray(l)&&l.length)setApps(l.map(x=>({id:x.appId,title:x.name||x.appId,icon:''})))}
+ };
+ w.onclose=()=>{if(w!==ssap)return;ssap=null;down()};
+}
+
+window.__back=()=>{if($$('.sh.open').length){closeAll();return true}return false};
+
 // ---------- pairing options ----------
 function kbNote(t){const e=$('#kbHint');if(e)e.textContent=t}
 let pairT,pairStage=0;
@@ -1212,9 +1307,10 @@ function pairEscalate(why){clearTimeout(pairT);
  if((st.get('ptype')||'AUTO')==='AUTO'&&pairStage===0){pairStage=1;pairNote(why+' Trying the TV prompt instead…');connect(ip,false,true);return true}
  pairNote(why+' Try the other pairing style (Code or TV prompt), or switch the TV off and on and pair again.');return false}
 function pairNote(t){const e=$('#pairMsg');if(e)e.textContent=t}
-function pairUI(){const t=st.get('ptype')||'AUTO';
+function pairUI(){$$('#pbrand button').forEach(b=>b.classList.toggle('on',b.dataset.br===(st.get('brandpref')||'auto')));const t=st.get('ptype')||'AUTO';
  $$('#ptype button').forEach(b=>b.classList.toggle('on',b.dataset.pt===t))}
 $$('#ptype button').forEach(b=>b.addEventListener('click',()=>{st.set('ptype',b.dataset.pt);pairUI();if(ip&&conn!==3){pairNote('Starting again…');connect(ip)}}));
+$$('#pbrand button').forEach(b=>b.addEventListener('click',()=>{st.set('brandpref',b.dataset.br);if(b.dataset.br==='auto'&&ip)st.del('brand_'+ip);pairUI();if(ip&&conn!==3){pairNote('Starting again…');connect(ip)}}));
 pairUI();
 setName();refresh();renderAudio();if(ip){$('#ip').value=ip;connect(ip)}
 </script>
