@@ -16,6 +16,9 @@ import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
 import org.json.JSONArray
 import org.json.JSONObject
+import androidx.activity.OnBackPressedCallback
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -30,6 +33,7 @@ import javax.net.SocketFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
+import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -91,6 +95,13 @@ class MainActivity : AppCompatActivity() {
         setContentView(web)
         web.addJavascriptInterface(Bridge(), "AndroidBridge")
         web.loadUrl("file:///android_asset/LG_TV_Remote_iOS.html")
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                web.evaluateJavascript("(window.__back&&window.__back())||false") { r ->
+                    if (r != "true") { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
+                }
+            }
+        })
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -168,24 +179,55 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {}
         }
 
+        // Plain HTTP GET for the page (used to recognise Samsung TVs and read their info; avoids browser CORS limits).
+        @JavascriptInterface
+        fun httpGet(id: Int, url: String) {
+            val c = http.newBuilder().callTimeout(3, TimeUnit.SECONDS).build()
+            try {
+                c.newCall(Request.Builder().url(url).build()).enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) { runOnUiThread { web.evaluateJavascript("window.__http($id,0,\"\")", null) } }
+                    override fun onResponse(call: Call, response: Response) {
+                        val body = try { response.body?.string() ?: "" } catch (_: Exception) { "" }
+                        val code = response.code
+                        response.close()
+                        runOnUiThread { web.evaluateJavascript("window.__http($id,$code,${JSONObject.quote(body)})", null) }
+                    }
+                })
+            } catch (_: Exception) {
+                runOnUiThread { web.evaluateJavascript("window.__http($id,0,\"\")", null) }
+            }
+        }
+
+        // Finds LG webOS and Samsung Tizen TVs on the Wi-Fi network (SSDP) and reports which brand each one is.
         @JavascriptInterface
         fun discoverTVs() = thread {
             val wifi = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
             val lock = wifi.createMulticastLock("ssdp").apply { acquire() }
             val found = LinkedHashMap<String, JSONObject>()
             try {
-                val msg = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\n" +
-                    "MX: 3\r\nST: urn:lge-com:service:webos-second-screen:1\r\n\r\n").toByteArray()
+                fun search(st: String) = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\n" +
+                    "MX: 3\r\nST: $st\r\n\r\n").toByteArray()
                 DatagramSocket().use { s ->
                     s.soTimeout = 3500
-                    s.send(DatagramPacket(msg, msg.size, InetAddress.getByName("239.255.255.250"), 1900))
+                    for (st in listOf("urn:lge-com:service:webos-second-screen:1", "urn:samsung.com:device:RemoteControlReceiver:1")) {
+                        val m = search(st)
+                        s.send(DatagramPacket(m, m.size, InetAddress.getByName("239.255.255.250"), 1900))
+                    }
                     val end = System.currentTimeMillis() + 3500
                     while (System.currentTimeMillis() < end) {
                         try {
                             val p = DatagramPacket(ByteArray(2048), 2048)
                             s.receive(p)
                             val ip = p.address.hostAddress ?: continue
-                            found[ip] = JSONObject().put("ip", ip).put("name", "LG TV").put("secure", false)
+                            val text = String(p.data, 0, p.length).lowercase()
+                            val brand = when {
+                                text.contains("samsung") -> "samsung"
+                                text.contains("lge") || text.contains("webos") -> "lg"
+                                else -> continue
+                            }
+                            found[ip] = JSONObject().put("ip", ip)
+                                .put("name", if (brand == "samsung") "Samsung Smart TV" else "LG webOS TV")
+                                .put("brand", brand).put("secure", brand == "samsung")
                         } catch (_: Exception) {
                             break
                         }
