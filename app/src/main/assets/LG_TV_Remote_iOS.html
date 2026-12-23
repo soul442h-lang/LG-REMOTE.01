@@ -775,7 +775,7 @@ function renderAudio(){$('#muteB').classList.toggle('on',mute);$('#vl').textCont
 
 const NWS=(()=>{let n=1;const m={};window.__ws=(id,t,d)=>{const w=m[id];if(!w)return;
  if(t==='open'){w.readyState=1;w.onopen&&w.onopen()}else if(t==='msg'){w.onmessage&&w.onmessage({data:d})}
- else if(t==='error'){w.onerror&&w.onerror()}else if(t==='close'){w.readyState=3;delete m[id];w.onclose&&w.onclose()}};
+ else if(t==='error'){w.errMsg=d;w.onerror&&w.onerror()}else if(t==='close'){w.readyState=3;delete m[id];w.onclose&&w.onclose()}};
  return class{constructor(u){this.url=u;this.readyState=0;this.id=n++;m[this.id]=this;AndroidBridge.wsOpen(this.id,u)}
  send(x){AndroidBridge.wsSend(this.id,x)}close(){this.readyState=2;AndroidBridge.wsClose(this.id)}}})();
 const WS=(window.AndroidBridge&&window.AndroidBridge.wsOpen)?NWS:WebSocket;
@@ -790,7 +790,7 @@ const REG_MANIFEST={manifestVersion:1,permissions:['LAUNCH','LAUNCH_WEBAPP','APP
 const openWs=(url,ms=4000)=>new Promise((res,rej)=>{let w;try{w=new WS(url)}catch(e){return rej(e)}
  const t=setTimeout(()=>{w.onopen=w.onerror=null;try{w.close()}catch{}rej(new Error('timeout'))},ms);
  w.onopen=()=>{clearTimeout(t);w.onopen=w.onerror=null;res(w)};
- w.onerror=()=>{clearTimeout(t);w.onopen=w.onerror=null;rej(new Error('error'))}});
+ w.onerror=()=>{clearTimeout(t);w.onopen=w.onerror=null;rej(new Error((w&&w.errMsg)||'error'))}});
 
 function ssapReq(uri,payload={},id){if(brand==='samsung')return samReq(uri,payload);if(!ssap||ssap.readyState!==1)return false;ssap.send(JSON.stringify({id:id||'r_'+rid++,type:'request',uri:'ssap://'+uri,payload}));return true}
 const cmd=(u,p)=>ready()?ssapReq(u,p):gate();
@@ -1277,24 +1277,46 @@ async function samInfo(){
 
 async function connectSamsung(my){
  $('#pinBox').style.display='none';
- const tok=st.get('stoken_'+ip)||'',q='name='+btoa('TV Remote')+(tok?'&token='+tok:'');
- const urls=[`wss://${ip}:8002/api/v2/channels/samsung.remote.control?${q}`,`ws://${ip}:8001/api/v2/channels/samsung.remote.control?${q}`];
- let w=null;for(const u of urls){try{w=await openWs(u,5000)}catch{}if(my!==gen){if(w)w.close();return}if(w)break}
- if(!w){conn=0;setStatus('Disconnected');if(wasReady)schedule();else{toast('Can’t reach the TV. Check Wi-Fi and the IP address','er');pairNote('Could not reach a Samsung TV at this address.')}return}
- ssap=w;conn=2;
- if(!tok){setStatus('Accept on TV','wn');pairNote('Look at the TV and choose Allow using the TV remote.');toast('Accept the request on your TV','wn')}
+ const say=t=>pairNote(t);
+ const tok=st.get('stoken_'+ip)||'',q='name='+encodeURIComponent(btoa('TV Remote'))+(tok?'&token='+encodeURIComponent(tok):'');
+ say('Contacting the Samsung TV…');
+ // The TV's info page confirms it is a Samsung and tells us which port to try first.
+ const raw=await httpGet(`http://${ip}:8001/api/v2/`,2500);if(my!==gen)return;
+ let secureFirst=true;
+ if(raw){try{const j=JSON.parse(raw),dv=j.device||{};
+  if(dv.modelName){info.model=dv.modelName;setName()}
+  secureFirst=!(dv.TokenAuthSupport===false||dv.TokenAuthSupport==='false')}catch{}}
+ const urls=secureFirst?[[`wss://${ip}:8002`,'secure port 8002'],[`ws://${ip}:8001`,'plain port 8001']]:[[`ws://${ip}:8001`,'plain port 8001'],[`wss://${ip}:8002`,'secure port 8002']];
+ let w=null;const errs=[];
+ for(const [base,label] of urls){
+  say(`Connecting to the Samsung TV on ${label}…`);
+  try{w=await openWs(`${base}/api/v2/channels/samsung.remote.control?${q}`,6000);break}catch(e){errs.push(`${label}: ${e.message}`)}
+  if(my!==gen)return}
+ if(my!==gen){if(w)w.close();return}
+ if(!w){conn=0;setStatus('Disconnected');
+  say('Could not open a connection to the TV. '+errs.join(' · ')+(raw?'':' The TV’s info page did not answer either, so check that the TV is on and on the same Wi-Fi.'));
+  if(wasReady)schedule();else toast('Can’t reach the Samsung TV','er');return}
+ ssap=w;conn=2;let lastEv='',finished=false;
+ if(!tok){setStatus('Accept on TV','wn');say('Connected to the TV. Look at the TV screen and choose Allow using the TV remote.');toast('Accept the request on your TV','wn')}
+ else{setStatus('Connecting…','wn');say('Connected to the TV. Waiting for it to accept the saved pairing…')}
+ const watchdog=setTimeout(()=>{if(conn===2&&w===ssap)say('The TV opened the connection but has not shown or answered the Allow request yet. On the TV, open Settings > General > External Device Manager > Device Connection Manager > Access Notification and set it to First Time Only, then press Refresh. Last TV message: '+(lastEv||'none'))},12000);
+ const done=d=>{if(finished)return;finished=true;clearTimeout(watchdog);
+  const t=d&&d.data&&d.data.token;if(t)st.set('stoken_'+ip,t);
+  conn=3;wasReady=true;retry=0;pairNote('');setStatus('Connected','ok');toast('Connected to TV','ok');closeSheet('dev');refresh();
+  samInfo();samSend({method:'ms.channel.emit',params:{event:'ed.installedApp.get',to:'host'}})};
  w.onmessage=e=>{if(w!==ssap)return;let d;try{d=JSON.parse(e.data)}catch{return}
-  if(d.event==='ms.channel.connect'){
-   const t=d.data&&d.data.token;if(t)st.set('stoken_'+ip,t);
-   conn=3;wasReady=true;retry=0;pairNote('');setStatus('Connected','ok');toast('Connected to TV','ok');closeSheet('dev');refresh();
-   samInfo();samSend({method:'ms.channel.emit',params:{event:'ed.installedApp.get',to:'host'}});
-  }else if(d.event==='ms.channel.unauthorized'){
+  lastEv=d.event||lastEv;
+  if(d.event==='ms.channel.connect'||(d.event==='ms.channel.ready'&&conn===2))done(d);
+  else if(d.event==='ms.channel.unauthorized'){clearTimeout(watchdog);
    if(tok){st.del('stoken_'+ip);ssap=null;try{w.close()}catch{}connect(ip,false,true)}
-   else{toast('The TV did not allow the connection','er');pairNote('The TV denied the request. Check Settings > General > External Device Manager > Device Connection Manager > Access Notification, then try again.');setStatus('Disconnected')}
-  }else if(d.event==='ms.channel.timeout'){toast('No answer on the TV. Try again.','er');pairNote('The TV timed out waiting for you to allow the connection.');setStatus('Disconnected')}
+   else{toast('The TV did not allow the connection','er');say('The TV denied the request. If you did not see an Allow box, check Settings > General > External Device Manager > Device Connection Manager > Access Notification on the TV, then try again.');setStatus('Disconnected')}}
+  else if(d.event==='ms.channel.timeout'){clearTimeout(watchdog);toast('No answer on the TV. Try again.','er');say('The TV timed out waiting for you to allow the connection. Press Refresh and accept it faster.');setStatus('Disconnected')}
   else if(d.event==='ed.installedApp.get'){const l=d.data&&d.data.data;if(Array.isArray(l)&&l.length)setApps(l.map(x=>({id:x.appId,title:x.name||x.appId,icon:''})))}
+  else if(conn===2&&d.event)say('TV message: '+d.event);
  };
- w.onclose=()=>{if(w!==ssap)return;ssap=null;down()};
+ w.onclose=()=>{clearTimeout(watchdog);if(w!==ssap)return;ssap=null;
+  if(conn===2){say('The TV closed the connection before you could allow it. Press Refresh and try again.')}
+  down()};
 }
 
 window.__back=()=>{if($$('.sh.open').length){closeAll();return true}return false};
