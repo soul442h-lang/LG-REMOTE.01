@@ -70,6 +70,9 @@ class MainActivity : AppCompatActivity() {
             .build()
     }
 
+    // Samsung TVs do not answer WebSocket pings, so those sockets are opened without the keep-alive ping.
+    private val httpNoPing: OkHttpClient by lazy { http.newBuilder().pingInterval(0, TimeUnit.SECONDS).build() }
+
     private fun jsWs(id: Int, type: String, data: String = "") = runOnUiThread {
         web.evaluateJavascript("window.__ws($id,'$type',${JSONObject.quote(data)})", null)
     }
@@ -143,12 +146,17 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun wsOpen(id: Int, url: String) {
             try {
-                val ws = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+                val client = if (url.contains(":8001") || url.contains(":8002")) httpNoPing else http
+                val ws = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
                     override fun onOpen(w: WebSocket, r: Response) = jsWs(id, "open")
                     override fun onMessage(w: WebSocket, text: String) = jsWs(id, "msg", text)
                     override fun onClosing(w: WebSocket, code: Int, reason: String) { w.close(1000, null) }
                     override fun onClosed(w: WebSocket, code: Int, reason: String) { sockets.remove(id); jsWs(id, "close") }
-                    override fun onFailure(w: WebSocket, t: Throwable, r: Response?) { sockets.remove(id); jsWs(id, "error"); jsWs(id, "close") }
+                    override fun onFailure(w: WebSocket, t: Throwable, r: Response?) {
+                        sockets.remove(id)
+                        jsWs(id, "error", (t.message ?: t.javaClass.simpleName) + (if (r != null) " (HTTP ${r.code})" else ""))
+                        jsWs(id, "close")
+                    }
                 })
                 sockets[id] = ws
             } catch (e: Exception) {
